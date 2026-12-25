@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>car sr</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#000;font-family:Arial,sans-serif}
+#canvas{display:block;width:100%;height:100%}
+#hud{position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:10}
+#speedometer{position:absolute;bottom:20px;right:20px;width:140px;height:140px}
+#speed-val{position:absolute;bottom:55px;right:45px;font-size:28px;font-weight:bold;color:#fff;text-shadow:0 0 10px #0f0}
+#speed-unit{position:absolute;bottom:35px;right:50px;font-size:12px;color:#aaa}
+#gear{position:absolute;bottom:95px;right:55px;font-size:16px;color:#ff0;font-weight:bold}
+#rpm-bar{position:absolute;bottom:15px;right:20px;width:140px;height:6px;background:rgba(255,255,255,0.2);border-radius:3px;overflow:hidden}
+#rpm-fill{height:100%;width:0%;background:linear-gradient(90deg,#0f0,#ff0,#f00);border-radius:3px;transition:width 0.1s}
+#controls{position:fixed;bottom:0;left:0;width:100%;height:100%;pointer-events:none;z-index:20}
+.btn{position:absolute;width:70px;height:70px;border-radius:50%;background:rgba(255,255,255,0.15);border:2px solid rgba(255,255,255,0.4);color:#fff;font-size:24px;display:flex;align-items:center;justify-content:center;pointer-events:auto;user-select:none;-webkit-user-select:none;backdrop-filter:blur(5px)}
+#btn-left{bottom:120px;left:30px}
+#btn-right{bottom:120px;left:120px}
+#btn-gas{bottom:120px;right:30px;width:80px;height:80px;background:rgba(0,200,0,0.25);border-color:rgba(0,200,0,0.6)}
+#btn-brake{bottom:40px;right:40px;width:60px;height:60px;background:rgba(200,0,0,0.25);border-color:rgba(200,0,0,0.6)}
+#btn-cam{top:20px;right:20px;width:50px;height:50px;font-size:18px}
+#loading{position:fixed;top:0;left:0;width:100%;height:100%;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:100;color:#fff}
+#loading h1{font-size:32px;margin-bottom:20px;color:#0af}
+#loading .bar{width:300px;height:8px;background:rgba(255,255,255,0.2);border-radius:4px;overflow:hidden}
+#loading .fill{height:100%;width:0%;background:linear-gradient(90deg,#0af,#0f0);border-radius:4px;transition:width 0.3s}
+#loading p{margin-top:15px;color:#888;font-size:14px}
+#minimap{position:absolute;top:20px;left:20px;width:120px;height:120px;border-radius:50%;border:2px solid rgba(255,255,255,0.3);overflow:hidden;background:rgba(0,0,0,0.5)}
+</style>
+</head>
+<body>
+<div id="loading">
+<h1>car sr</h1>
+<div class="bar"><div class="fill" id="loadfill"></div></div>
+<p id="loadtext">Loading Hyundai Elantra 2024...</p>
+</div>
+<canvas id="canvas"></canvas>
+<div id="hud">
+<div id="minimap"></div>
+<div id="speedometer">
+<svg width="140" height="140" viewBox="0 0 140 140">
+<circle cx="70" cy="70" r="60" fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="8"/>
+<path d="M 20 100 A 60 60 0 1 1 120 100" fill="none" stroke="rgba(255,255,255,0.15)" stroke-width="8" stroke-linecap="round"/>
+<path id="speed-arc" d="M 20 100 A 60 60 0 1 1 120 100" fill="none" stroke="#0f0" stroke-width="8" stroke-linecap="round" stroke-dasharray="188.5" stroke-dashoffset="188.5"/>
+</svg>
+<div id="gear">D</div>
+<div id="speed-val">0</div>
+<div id="speed-unit">km/h</div>
+<div id="rpm-bar"><div id="rpm-fill"></div></div>
+</div>
+</div>
+<div id="controls">
+<div class="btn" id="btn-left">◀</div>
+<div class="btn" id="btn-right">▶</div>
+<div class="btn" id="btn-gas">▲</div>
+<div class="btn" id="btn-brake">■</div>
+<div class="btn" id="btn-cam">📷</div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ===== CAR SR - Realistic Driving Game =====
+// Hyundai Elantra 2024
+
+let scene, camera, renderer, car, wheels = [];
+let speed = 0, rpm = 0, gear = 1;
+let steerAngle = 0, targetSteer = 0;
+let keys = {left:false,right:false,gas:false,brake:false};
+let camMode = 0;
+let roadSegments = [];
+let buildings = [];
+let trees = [];
+let particles = [];
+
+const CAR_LENGTH = 4.7;
+const CAR_WIDTH = 1.82;
+const CAR_HEIGHT = 1.42;
+const WHEEL_RADIUS = 0.33;
+const WHEEL_WIDTH = 0.22;
+const MAX_SPEED = 220;
+const ACCEL = 45;
+const BRAKE_FORCE = 80;
+const STEER_SPEED = 3.5;
+const MAX_STEER = 0.6;
+
+function init() {
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87ceeb);
+    scene.fog = new THREE.Fog(0x87ceeb, 80, 300);
+
+    camera = new THREE.PerspectiveCamera(60, window.innerWidth/window.innerHeight, 0.1, 500);
+    camera.position.set(0, 5, 12);
+
+    renderer = new THREE.WebGLRenderer({canvas:document.getElementById('canvas'), antialias:true});
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.2;
+
+    // Lighting
+    const ambient = new THREE.AmbientLight(0xffffff, 0.4);
+    scene.add(ambient);
+
+    const sun = new THREE.DirectionalLight(0xfff5e6, 1.5);
+    sun.position.set(50, 80, 30);
+    sun.castShadow = true;
+    sun.shadow.mapSize.width = 2048;
+    sun.shadow.mapSize.height = 2048;
+    sun.shadow.camera.near = 0.5;
+    sun.shadow.camera.far = 300;
+    sun.shadow.camera.left = -100;
+    sun.shadow.camera.right = 100;
+    sun.shadow.camera.top = 100;
+    sun.shadow.camera.bottom = -100;
+    scene.add(sun);
+
+    const hemi = new THREE.HemisphereLight(0x87ceeb, 0x444422, 0.3);
+    scene.add(hemi);
+
+    createRoad();
+    createCar();
+    createEnvironment();
+    createParticles();
+
+    window.addEventListener('resize', onResize);
+    setupControls();
+
+    document.getElementById('loading').style.display = 'none';
+    animate();
+}
+
+function createRoad() {
+    // Main road
+    const roadMat = new THREE.MeshStandardMaterial({color:0x333333, roughness:0.9, metalness:0.1});
+    const roadGeo = new THREE.PlaneGeometry(12, 2000);
+    const road = new THREE.Mesh(roadGeo, roadMat);
+    road.rotation.x = -Math.PI/2;
+    road.position.y = 0;
+    road.receiveShadow = true;
+    scene.add(road);
+
+    // Road markings
+    const lineMat = new THREE.MeshStandardMaterial({color:0xffffff, emissive:0xffffff, emissiveIntensity:0.3});
+    for(let i=0;i<100;i++){
+        const line = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 4), lineMat);
+        line.rotation.x = -Math.PI/2;
+        line.position.set(0, 0.01, -i*20 + 500);
+        scene.add(line);
+    }
+
+    // Side lines
+    for(let s of [-5.8, 5.8]){
+        const sideLine = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 2000), lineMat);
+        sideLine.rotation.x = -Math.PI/2;
+        sideLine.position.set(s, 0.01, 0);
+        scene.add(sideLine);
+    }
+
+    // Sidewalks
+    const sidewalkMat = new THREE.MeshStandardMaterial({color:0x888888, roughness:0.8});
+    for(let s of [-7.5, 7.5]){
+        const sw = new THREE.Mesh(new THREE.PlaneGeometry(3, 2000), sidewalkMat);
+        sw.rotation.x = -Math.PI/2;
+        sw.position.set(s, 0.05, 0);
+        sw.receiveShadow = true;
+        scene.add(sw);
+    }
+
+    // Grass
+    const grassMat = new THREE.MeshStandardMaterial({color:0x2d5a27, roughness:1});
+    const grassL = new THREE.Mesh(new THREE.PlaneGeometry(200, 2000), grassMat);
+    grassL.rotation.x = -Math.PI/2;
+    grassL.position.set(-108, -0.01, 0);
+    scene.add(grassL);
+    const grassR = grassL.clone();
+    grassR.position.set(108, -0.01, 0);
+    scene.add(grassR);
+}
+
+function createCar() {
+    car = new THREE.Group();
+
+    // Body - Hyundai Elantra 2024 proportions
+    const bodyMat = new THREE.MeshStandardMaterial({
+        color: 0x1a3a6b,
+        metalness: 0.85,
+        roughness: 0.15,
+        envMapIntensity: 1.5
+    });
+
+    // Main body
+    const bodyGeo = new THREE.BoxGeometry(CAR_WIDTH, CAR_HEIGHT*0.5, CAR_LENGTH);
+    const body = new THREE.Mesh(bodyGeo, bodyMat);
+    body.position.y = WHEEL_RADIUS + CAR_HEIGHT*0.25;
+    body.castShadow = true;
+    car.add(body);
+
+    // Cabin
+    const cabinMat = new THREE.MeshStandardMaterial({
+        color: 0x1a3a6b,
+        metalness: 0.85,
+        roughness: 0.15
+    });
+    const cabinGeo = new THREE.BoxGeometry(CAR_WIDTH*0.92, CAR_HEIGHT*0.45, CAR_LENGTH*0.55);
+    const cabin = new THREE.Mesh(cabinGeo, cabinMat);
+    cabin.position.set(0, WHEEL_RADIUS + CAR_HEIGHT*0.5 + CAR_HEIGHT*0.225, -0.1);
+    cabin.castShadow = true;
+    car.add(cabin);
+
+    // Roof
+    const roofGeo = new THREE.BoxGeometry(CAR_WIDTH*0.85, 0.05, CAR_LENGTH*0.5);
+    const roof = new THREE.Mesh(roofGeo, bodyMat);
+    roof.position.set(0, WHEEL_RADIUS + CAR_HEIGHT*0.95, -0.1);
+    car.add(roof);
+
+    // Windshield
+    const glassMat = new THREE.MeshStandardMaterial({
+        color: 0x88ccff,
+        metalness: 0.9,
+        roughness: 0.05,
+        transparent: true,
+        opacity: 0.4
+    });
+    const wsGeo = new THREE.PlaneGeometry(CAR_WIDTH*0.88, CAR_HEIGHT*0.4);
+    const ws = new THREE.Mesh(wsGeo, glassMat);
+    ws.position.set(0, WHEEL_RADIUS + CAR_HEIGHT*0.65, CAR_LENGTH*0.22);
+    ws.rotation.x = -0.5;
+    car.add(ws);
+
+    const rearWs = ws.clone();
+    rearWs.position.set(0, WHEEL_RADIUS + CAR_HEIGHT*0.65, -CAR_LENGTH*0.35);
+    rearWs.rotation.x = 0.5;
+    car.add(rearWs);
+
+    // Side windows
+    for(let s of [-1,1]){
+        const sw = new THREE.Mesh(new THREE.PlaneGeometry(CAR_LENGTH*0.5, CAR_HEIGHT*0.35), glassMat);
+        sw.position.set(s*CAR_WIDTH/2, WHEEL_RADIUS + CAR_HEIGHT*0.65, -0.1);
+        sw.rotation.y = s*Math.PI/2;
+        car.add(sw);
+    }
+
+    // Headlights
+    const lightMat = new THREE.MeshStandardMaterial({color:0xffffff, emissive:0xffffff, emissiveIntensity:2});
+    for(let s of [-1,1]){
+        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.15, 0.05), lightMat);
+        hl.position.set(s*CAR_WIDTH*0.4, WHEEL_RADIUS + CAR_HEIGHT*0.2, CAR_LENGTH/2);
+        car.add(hl);
+    }
+
+    // Taillights
+    const tailMat = new THREE.MeshStandardMaterial({color:0xff0000, emissive:0xff0000, emissiveIntensity:1.5});
+    for(let s of [-1,1]){
+        const tl = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.12, 0.05), tailMat);
+        tl.position.set(s*CAR_WIDTH*0.4, WHEEL_RADIUS + CAR_HEIGHT*0.2, -CAR_LENGTH/2);
+        car.add(tl);
+    }
+
+    // Grille
+    const grilleMat = new THREE.MeshStandardMaterial({color:0x111111, metalness:0.5, roughness:0.5});
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(CAR_WIDTH*0.7, 0.25, 0.05), grilleMat);
+    grille.position.set(0, WHEEL_RADIUS + CAR_HEIGHT*0.15, CAR_LENGTH/2 + 0.02);
+    car.add(grille);
+
+    // Wheels
+    const wheelGeo = new THREE.CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, WHEEL_WIDTH, 24);
+    const wheelMat = new THREE.MeshStandardMaterial({color:0x111111, roughness:0.9});
+    const rimMat = new THREE.MeshStandardMaterial({color:0xcccccc, metalness:0.9, roughness:0.2});
+    const rimGeo = new THREE.CylinderGeometry(WHEEL_RADIUS*0.6, WHEEL_RADIUS*0.6, WHEEL_WIDTH+0.02, 8);
+
+    const wheelPositions = [
+        {x:-CAR_WIDTH/2-0.05, z:CAR_LENGTH*0.35, steer:true},
+        {x:CAR_WIDTH/2+0.05, z:CAR_LENGTH*0.35, steer:true},
+        {x:-CAR_WIDTH/2-0.05, z:-CAR_LENGTH*0.3, steer:false},
+        {x:CAR_WIDTH/2+0.05, z:-CAR_LENGTH*0.3, steer:false}
+    ];
+
+    wheelPositions.forEach((wp, i) => {
+        const wheelGroup = new THREE.Group();
+        const tire = new THREE.Mesh(wheelGeo, wheelMat);
+        tire.rotation.z = Math.PI/2;
+        tire.castShadow = true;
+        wheelGroup.add(tire);
+        const rim = new THREE.Mesh(rimGeo, rimMat);
+        rim.rotation.z = Math.PI/2;
+        wheelGroup.add(rim);
+        wheelGroup.position.set(wp.x, WHEEL_RADIUS, wp.z);
+        wheelGroup.userData.steer = wp.steer;
+        wheelGroup.userData.index = i;
+        car.add(wheelGroup);
+        wheels.push(wheelGroup);
+    });
+
+    car.position.set(0, 0, 0);
+    scene.add(car);
+}
+
+function createEnvironment() {
+    // Buildings
+    const buildingColors = [0x8899aa, 0x778899, 0x667788, 0x99aabb, 0xaabbcc];
+    for(let i=0;i<60;i++){
+        const h = 10 + Math.random()*40;
+        const w = 8 + Math.random()*12;
+        const d = 8 + Math.random()*12;
+        const mat = new THREE.MeshStandardMaterial({
+            color: buildingColors[Math.floor(Math.random()*buildingColors.length)],
+            roughness: 0.7,
+            metalness: 0.2
+        });
+        const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        const side = Math.random() > 0.5 ? 1 : -1;
+        const dist = 25 + Math.random()*15;
+        b.position.set(side*dist, h/2, (Math.random()-0.5)*400 - 200);
+        b.castShadow = true;
+        b.receiveShadow = true;
+        scene.add(b);
+        buildings.push(b);
+
+        // Windows
+        const winMat = new THREE.MeshStandardMaterial({color:0xffffaa, emissive:0xffffaa, emissiveIntensity:0.3, transparent:true, opacity:0.6});
+        for(let y=2;y<h-2;y+=3){
+            for(let x=-w/2+1;x<w/2-1;x+=2){
+                if(Math.random()>0.3){
+                    const win = new THREE.Mesh(new THREE.PlaneGeometry(1.2,1.5), winMat);
+                    win.position.set(b.position.x+x, y, b.position.z + (side>0?-d/2-0.01:d/2+0.01));
+                    if(side<0) win.rotation.y = Math.PI;
+                    scene.add(win);
+                }
+            }
+        }
+    }
+
+    // Trees
+    const trunkMat = new THREE.MeshStandardMaterial({color:0x4a3728, roughness:0.9});
+    const leafMat = new THREE.MeshStandardMaterial({color:0x2d6b2d, roughness:0.8});
+    for(let i=0;i<80;i++){
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2,0.3,3,8), trunkMat);
+        const side = Math.random()>0.5?1:-1;
+        const dist = 18 + Math.random()*8;
+        const z = (Math.random()-0.5)*400 - 200;
+        trunk.position.set(side*dist, 1.5, z);
+        trunk.castShadow = true;
+        scene.add(trunk);
+        const leaves = new THREE.Mesh(new THREE.SphereGeometry(2+Math.random()*2, 8, 6), leafMat);
+        leaves.position.set(side*dist, 4+Math.random()*2, z);
+        leaves.castShadow = true;
+        scene.add(leaves);
+        trees.push({trunk, leaves});
+    }
+
+    // Street lights
+    const poleMat = new THREE.MeshStandardMaterial({color:0x555555, metalness:0.8});
+    const lampMat = new THREE.MeshStandardMaterial({color:0xffffcc, emissive:0xffffcc, emissiveIntensity:1});
+    for(let i=0;i<40;i++){
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08,0.12,8,6), poleMat);
+        const side = i%2===0?1:-1;
+        const z = -i*15 + 200;
+        pole.position.set(side*9, 4, z);
+        scene.add(pole);
+        const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.3,8,6), lampMat);
+        lamp.position.set(side*9, 8, z);
+        scene.add(lamp);
+        const light = new THREE.PointLight(0xffffcc, 0.5, 30);
+        light.position.set(side*9, 8, z);
+        scene.add(light);
+    }
+}
+
+function createParticles() {
+    // Dust particles
+    const pGeo = new THREE.BufferGeometry();
+    const pCount = 200;
+    const positions = new Float32Array(pCount*3);
+    for(let i=0;i<pCount;i++){
+        positions[i*3] = (Math.random()-0.5)*100;
+        positions[i*3+1] = Math.random()*5;
+        positions[i*3+2] = (Math.random()-0.5)*200;
+    }
+    pGeo.setAttribute('position', new THREE.BufferAttribute(positions,3));
+    const pMat = new THREE.PointsMaterial({color:0xffffff, size:0.1, transparent:true, opacity:0.4});
+    const pts = new THREE.Points(pGeo, pMat);
+    scene.add(pts);
+    particles.push(pts);
+}
+
+function setupControls() {
+    const btnLeft = document.getElementById('btn-left');
+    const btnRight = document.getElementById('btn-right');
+    const btnGas = document.getElementById('btn-gas');
+    const btnBrake = document.getElementById('btn-brake');
+    const btnCam = document.getElementById('btn-cam');
+
+    function touchStart(btn, key){ btn.addEventListener('touchstart', e=>{e.preventDefault();keys[key]=true;btn.style.background='rgba(255,255,255,0.4)'}, {passive:false}); }
+    function touchEnd(btn, key){ btn.addEventListener('touchend', e=>{e.preventDefault();keys[key]=false;btn.style.background='';}, {passive:false}); }
+
+    touchStart(btnLeft,'left'); touchEnd(btnLeft,'left');
+    touchStart(btnRight,'right'); touchEnd(btnRight,'right');
+    touchStart(btnGas,'gas'); touchEnd(btnGas,'gas');
+    touchStart(btnBrake,'brake'); touchEnd(btnBrake,'brake');
+
+    btnCam.addEventListener('touchstart', e=>{e.preventDefault();camMode=(camMode+1)%3;}, {passive:false});
+    btnCam.addEventListener('click', ()=>{camMode=(camMode+1)%3;});
+
+    // Keyboard
+    window.addEventListener('keydown', e=>{
+        if(e.key==='ArrowLeft'||e.key==='a') keys.left=true;
+        if(e.key==='ArrowRight'||e.key==='d') keys.right=true;
+        if(e.key==='ArrowUp'||e.key==='w') keys.gas=true;
+        if(e.key==='ArrowDown'||e.key==='s') keys.brake=true;
+        if(e.key==='c') camMode=(camMode+1)%3;
+    });
+    window.addEventListener('keyup', e=>{
+        if(e.key==='ArrowLeft'||e.key==='a') keys.left=false;
+        if(e.key==='ArrowRight'||e.key==='d') keys.right=false;
+        if(e.key==='ArrowUp'||e.key==='w') keys.gas=false;
+        if(e.key==='ArrowDown'||e.key==='s') keys.brake=false;
+    });
+}
+
+function updatePhysics(dt) {
+    // Steering
+    targetSteer = 0;
+    if(keys.left) targetSteer = MAX_STEER;
+    if(keys.right) targetSteer = -MAX_STEER;
+    steerAngle += (targetSteer - steerAngle) * STEER_SPEED * dt;
+
+    // Acceleration
+    if(keys.gas) {
+        speed += ACCEL * dt;
+    } else if(keys.brake) {
+        speed -= BRAKE_FORCE * dt;
+    } else {
+        speed -= 8 * dt; // rolling resistance
+    }
+
+    // Speed limits
+    if(speed > MAX_SPEED) speed = MAX_SPEED;
+    if(speed < -20) speed = -20;
+    if(Math.abs(speed) < 0.5 && !keys.gas && !keys.brake) speed = 0;
+
+    // Steering effect (more at low speed)
+    const steerFactor = Math.min(1, 15/Math.max(Math.abs(speed), 5));
+    if(Math.abs(speed) > 0.5) {
+        car.rotation.y += steerAngle * steerFactor * dt * (speed > 0 ? 1 : -1);
+    }
+
+    // Move car
+    const rad = car.rotation.y;
+    car.position.x += Math.sin(rad) * speed * dt / 3.6;
+    car.position.z += Math.cos(rad) * speed * dt / 3.6;
+
+    // RPM simulation
+    rpm = 1000 + (Math.abs(speed)/MAX_SPEED)*6000;
+    if(keys.gas) rpm = Math.min(7000, rpm + 500);
+    if(rpm > 7000) rpm = 7000;
+
+    // Gear
+    if(speed < 30) gear = 1;
+    else if(speed < 60) gear = 2;
+    else if(speed < 90) gear = 3;
+    else if(speed < 130) gear = 4;
+    else if(speed < 170) gear = 5;
+    else gear = 6;
+
+    // Wheel rotation
+    wheels.forEach((w, i) => {
+        w.rotation.x -= (speed/3.6) * dt / WHEEL_RADIUS;
+        if(w.userData.steer) {
+            w.rotation.y = steerAngle * 0.5;
+        }
+    });
+
+    // Camera
+    updateCamera();
+}
+
+function updateCamera() {
+    const carPos = car.position.clone();
+    const carRot = car.rotation.y;
+
+    if(camMode === 0) {
+        // Chase cam
+        const offset = new THREE.Vector3(
+            Math.sin(carRot)*12,
+            5,
+            Math.cos(carRot)*12
+        );
+        const target = carPos.clone().add(offset);
+        camera.position.lerp(target, 0.08);
+        camera.lookAt(carPos.x, carPos.y+1, carPos.z);
+    } else if(camMode === 1) {
+        // Hood cam
+        const offset = new THREE.Vector3(
+            Math.sin(carRot)*0.5,
+            1.3,
+            Math.cos(carRot)*1.5
+        );
+        const target = carPos.clone().add(offset);
+        camera.position.lerp(target, 0.15);
+        camera.lookAt(carPos.x + Math.sin(carRot)*20, carPos.y+0.5, carPos.z + Math.cos(carRot)*20);
+    } else {
+        // Orbit
+        const t = Date.now()*0.0005;
+        camera.position.set(
+            carPos.x + Math.sin(t)*15,
+            8,
+            carPos.z + Math.cos(t)*15
+        );
+        camera.lookAt(carPos);
+    }
+}
+
+function updateHUD() {
+    document.getElementById('speed-val').textContent = Math.round(Math.abs(speed));
+    document.getElementById('gear').textContent = speed < 0 ? 'R' : (speed===0?'P':gear);
+    document.getElementById('rpm-fill').style.width = (rpm/7000*100)+'%';
+
+    // Speed arc
+    const arc = document.getElementById('speed-arc');
+    const pct = Math.abs(speed)/MAX_SPEED;
+    const dashOffset = 188.5 * (1 - pct);
+    arc.setAttribute('stroke-dashoffset', dashOffset);
+    if(pct > 0.8) arc.setAttribute('stroke','#f00');
+    else if(pct > 0.5) arc.setAttribute('stroke','#ff0');
+    else arc.setAttribute('stroke','#0f0');
+}
+
+function onResize() {
+    camera.aspect = window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+}
+
+let lastTime = 0;
+function animate(time) {
+    requestAnimationFrame(animate);
+    const dt = Math.min((time - lastTime)/1000, 0.05);
+    lastTime = time;
+
+    updatePhysics(dt);
+    updateHUD();
+    renderer.render(scene, camera);
+}
+
+// Loading progress
+let progress = 0;
+const loadInterval = setInterval(()=>{
+    progress += Math.random()*15;
+    if(progress >= 100) { progress = 100; clearInterval(loadInterval); }
+    document.getElementById('loadfill').style.width = progress+'%';
+    if(progress < 30) document.getElementById('loadtext').textContent = 'Loading Hyundai Elantra 2024 model...';
+    else if(progress < 60) document.getElementById('loadtext').textContent = 'Building city environment...';
+    else if(progress < 90) document.getElementById('loadtext').textContent = 'Initializing physics engine...';
+    else document.getElementById('loadtext').textContent = 'Ready!';
+}, 200);
+
+setTimeout(init, 1500);
+</script>
+</body>
+</html>
