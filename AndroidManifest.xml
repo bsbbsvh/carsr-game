@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.carsr.game">
+    package="com.game.elantra">
     <uses-permission android:name="android.permission.INTERNET"/>
-    <application android:label="car sr"
+    <application android:label="Hyundai Elantra 2024 Sim"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
         android:hardwareAccelerated="true"
         android:allowBackup="false">
